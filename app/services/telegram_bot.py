@@ -157,6 +157,28 @@ def _format_roster(picks: list[dict], heroes_map: dict[str, Any]) -> str:
     return "\n".join(parts) if parts else "• —"
 
 
+def _pair_pct(rad_prob: float | None) -> str:
+    if rad_prob is None:
+        return "—"
+    return f"{rad_prob * 100:.1f}% / {(1.0 - rad_prob) * 100:.1f}%"
+
+
+def _team_vs_line(rad_name: str, dire_name: str, rad_prob: float) -> str:
+    return (
+        f"🟢 {_esc(rad_name)}: <b>{_pct(rad_prob)}</b>  |  "
+        f"🔴 {_esc(dire_name)}: <b>{_pct(1.0 - rad_prob)}</b>"
+    )
+
+
+def _gold_lead_label(gold_lead: int | None, rad_name: str, dire_name: str) -> str:
+    if not gold_lead:
+        return "ровно по золоту"
+    amt = f"{abs(int(gold_lead)):,}".replace(",", " ")
+    if gold_lead > 0:
+        return f"🟢 {_esc(rad_name)} +{amt}g"
+    return f"🔴 {_esc(dire_name)} +{amt}g"
+
+
 def format_prediction_message(
     *,
     match_id: int,
@@ -173,30 +195,48 @@ def format_prediction_message(
     dire_picks: list[dict],
     heroes_map: dict[str, Any],
     captured_stage: str = "live",
+    gold_lead: int | None = None,
 ) -> str:
     fav_team, fav_prob = _favored_label(combined_prob, radiant_name, dire_name)
+    fav_icon = "⚖️" if abs(combined_prob - 0.5) < 0.0005 else ("🟢" if combined_prob > 0.5 else "🔴")
+
     lines: list[str] = []
     if league_name:
         lines.append(f"🏆 <b>{_esc(league_name)}</b>")
-    lines.append(f"⚔️ <b>🟢 {_esc(radiant_name)}</b> vs <b>🔴 {_esc(dire_name)}</b>")
+    lines.append(f"⚔️ 🟢 <b>{_esc(radiant_name)}</b> (Radiant)  vs  🔴 <b>{_esc(dire_name)}</b> (Dire)")
     lines.append("")
-    lines.append(f"🎯 <b>Прогноз (Combined 45/55): {_esc(fav_team)} — {_pct(fav_prob)}</b>")
-    lines.append(f"{_prob_bar(combined_prob)}  <code>{_pct(combined_prob)} / {_pct(1 - combined_prob)}</code>")
 
+    # 1. Pre-match (team strength)
+    lines.append("1️⃣ <b>Шансы до матча (команды):</b>")
+    lines.append(_team_vs_line(radiant_name, dire_name, prematch_prob))
     rating_p = pre_components.get("rating_probability")
     form_p = pre_components.get("form_probability")
     h2h_p = pre_components.get("h2h_probability")
-    h2h_str = _pct(h2h_p) if h2h_p is not None else "—"
     lines.append(
-        f"• Pre-match (Radiant): <b>{_pct(prematch_prob)}</b> "
-        f"(Elo {_pct(rating_p)} | Form {_pct(form_p)} | H2H {h2h_str})"
+        f"<i>Elo: {_pair_pct(rating_p)} · Форма: {_pair_pct(form_p)} · H2H: {_pair_pct(h2h_p)}</i>"
     )
-    lines.append(f"• Draft (Radiant): <b>{_pct(draft_prob)}</b>")
+    lines.append("")
+
+    # 2. Draft (heroes & players)
+    lines.append("2️⃣ <b>Шансы по драфту (герои + игроки):</b>")
+    lines.append(_team_vs_line(radiant_name, dire_name, draft_prob))
+    lines.append("")
+
+    # 3. Combined final prediction
+    lines.append("🎯 <b>Итоговый прогноз (команды + драфт):</b>")
+    lines.append(_team_vs_line(radiant_name, dire_name, combined_prob))
+    lines.append(_prob_bar(combined_prob))
+    if abs(combined_prob - 0.5) < 0.0005:
+        lines.append("⚖️ Фаворит: <b>равные шансы (50/50)</b>")
+    else:
+        lines.append(f"🏆 Фаворит: <b>{fav_icon} {_esc(fav_team)} — {_pct(fav_prob)}</b>")
+
+    # 4. Current live state (if match already running)
     if live_prob is not None and game_time and game_time > 0:
-        live_fav, live_fav_p = _favored_label(live_prob, radiant_name, dire_name)
-        lines.append(
-            f"• Live ({_format_duration(game_time)}): <b>{_esc(live_fav)} {_pct(live_fav_p)}</b>"
-        )
+        lines.append("")
+        lead_txt = _gold_lead_label(gold_lead, radiant_name, dire_name)
+        lines.append(f"⏱ <b>Сейчас в live ({_format_duration(game_time)}, {lead_txt}):</b>")
+        lines.append(_team_vs_line(radiant_name, dire_name, live_prob))
 
     lines.append("")
     lines.append(f"🟢 <b>Драфт {_esc(radiant_name)}:</b>")
@@ -206,7 +246,7 @@ def format_prediction_message(
     lines.append("")
 
     stage_note = (
-        "🔒 База заморожена в live (без пересчёта после игры)"
+        "🔒 Прогноз заморожен в live — результат матча не пересчитает статистику"
         if captured_stage in ("live", "prematch")
         else "📦 Пост-матчевый снимок (заморожен)"
     )
@@ -233,21 +273,27 @@ def format_result_message(
     )
     verdict = "✅ <b>Прогноз зашёл!</b>" if correct else "❌ <b>Прогноз не зашёл</b>"
     winner = radiant_name if radiant_win else dire_name
+    win_icon = "🟢" if radiant_win else "🔴"
     fav_team, fav_prob = _favored_label(predicted_rad_prob, radiant_name, dire_name)
 
     lines = [verdict]
     if league_name:
-        lines.append(f"🏆 {_esc(league_name)}")
+        lines.append(f"🏆 <b>{_esc(league_name)}</b>")
     score_part = (
         f" ({radiant_score}:{dire_score}, {_format_duration(duration)})"
         if radiant_score is not None and dire_score is not None
         else ""
     )
-    lines.append(f"🏁 Победитель: <b>{_esc(winner)}</b>{score_part}")
-    lines.append(f"🎯 Наш замороженный прогноз: <b>{_esc(fav_team)} {_pct(fav_prob)}</b>")
+    lines.append(f"⚔️ 🟢 {_esc(radiant_name)} vs 🔴 {_esc(dire_name)}{score_part}")
+    lines.append(f"🏁 Победитель: <b>{win_icon} {_esc(winner)}</b>")
+    lines.append("")
+    lines.append("🎯 <b>Наш замороженный прогноз был:</b>")
+    lines.append(_team_vs_line(radiant_name, dire_name, predicted_rad_prob))
+    lines.append(f"Фаворит: <b>{_esc(fav_team)} ({_pct(fav_prob)})</b>")
 
     fwd = (stats.get("forward") or {}).get("combined") or {}
     if fwd.get("total", 0) > 0:
+        lines.append("")
         lines.append(
             f"📊 Live-verified точность: <b>{fwd['correct']}/{fwd['total']} "
             f"({_pct(fwd.get('accuracy'))})</b>"
@@ -685,6 +731,7 @@ class TelegramBotRunner:
                     dire_picks=dire_picks,
                     heroes_map=heroes_map,
                     captured_stage=stage,
+                    gold_lead=int(g.get("radiant_lead") or 0),
                 )
                 sent_map = await self._broadcast(db, text)
                 if sent_map:
@@ -875,15 +922,16 @@ class TelegramBotRunner:
                     dn = g.get("team_name_dire") or "Dire"
                     gt = _format_duration(g.get("game_time"))
                     lead = int(g.get("radiant_lead") or 0)
-                    lead_str = f"+{lead:,}g" if lead >= 0 else f"{lead:,}g"
+                    lead_str = _gold_lead_label(lead, rn, dn)
                     snap = get_snapshot(db, mid)
-                    pred_str = ""
+                    pred_line = ""
                     if snap and snap.combined_probability is not None:
-                        fav_t, fav_p = _favored_label(float(snap.combined_probability), rn, dn)
-                        pred_str = f" · 🎯 {_esc(fav_t)} {_pct(fav_p)}"
+                        cp = float(snap.combined_probability)
+                        pred_line = f"\n  🎯 Итог: 🟢 {_pct(cp)} vs {_pct(1.0 - cp)} 🔴"
                     lines.append(
-                        f"• <b>{_esc(rn)}</b> vs <b>{_esc(dn)}</b> ({gt}, {lead_str}){pred_str}\n"
-                        f"  <code>/predict {mid}</code>"
+                        f"• 🟢 <b>{_esc(rn)}</b> vs 🔴 <b>{_esc(dn)}</b> ({gt}, {lead_str})"
+                        f"{pred_line}\n"
+                        f"  Разбор: <code>/predict {mid}</code>"
                     )
                 await self.client.send_message(chat_id, "\n".join(lines))
                 return
@@ -968,6 +1016,7 @@ class TelegramBotRunner:
                 dire_picks=dire_picks,
                 heroes_map=heroes_map,
                 captured_stage=stage,
+                gold_lead=int(live_game.get("radiant_lead") or 0),
             )
             await self.client.send_message(chat_id, msg)
             return
