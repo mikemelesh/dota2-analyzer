@@ -10,6 +10,7 @@ class HeroPick(BaseModel):
 class DraftRequest(BaseModel):
     radiant_picks: List[HeroPick]
     dire_picks: List[HeroPick]
+    include_lineup_history: bool = False
 
 
 class PickBreakdown(BaseModel):

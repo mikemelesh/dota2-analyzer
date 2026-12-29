@@ -11,6 +11,9 @@ class ItemPurchase(BaseModel):
 class PlayerLiveState(BaseModel):
     hero_id: int
     account_id: int | None = None
+    is_radiant: bool | None = None
+    team: int | None = None
+    player_slot: int | None = None
     items: List[Dict[str, Any]] | None = None
     purchase_log: List[Dict[str, Any]] | None = None
 

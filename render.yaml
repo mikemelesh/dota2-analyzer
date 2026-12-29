@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: dota2-analyzer
+    runtime: docker
+    plan: free
+    region: frankfurt
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        sync: false
+      - key: APP_PUBLIC_URL
+        sync: false
+      - key: TELEGRAM_BOT_ENABLED
+        value: "true"
+      - key: TELEGRAM_POLL_INTERVAL_SEC
+        value: "45"
+      - key: TELEGRAM_MIN_CONFIDENCE
+        value: "0.0"

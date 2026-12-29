@@ -1,0 +1,31 @@
+---
+description: Frontend prediction display and API client conventions
+globs: frontend/src/**/*.{ts,tsx}
+alwaysApply: false
+---
+
+# Frontend Rules
+
+## API client
+
+All backend calls go through `frontend/src/lib/api.ts`. Use existing caches (`fetchPrematchCached`, `fetchFullPrediction`) — don't add duplicate fetch logic in pages.
+
+## Probability display
+
+- Backend returns **Radiant probability (0–1)**
+- `WinRateCard` shows **favored team** percentage and color (green=Radiant, red=Dire)
+- MatchDetailPage **freezes** prematch/draft/combined baseline on first load for live matches
+
+## Polling
+
+- Live matches: 15s interval via `fetchFullPrediction`
+- Client-side game timer ticks every 1s (display only)
+- Batch pro-match prematch via `fetchPrematchBatch` (server-side freeze)
+- Live full prediction: rely on client 30s bucket cache — don't bust cache on every gold tick
+- Finished matches: `freeze_if_finished` + `before_start_time` so form isn't polluted by later games
+
+
+## Towers
+
+- Parse bitmasks in `lib/towerState.ts` — don't inline bitmask logic in pages
+- Pass `towers_destroyed` to live prediction from parsed match data

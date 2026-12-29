@@ -1,0 +1,32 @@
+---
+description: Backend prediction services and OpenDota integration patterns
+globs: app/**/*.py
+alwaysApply: false
+---
+
+# Backend Rules
+
+## Service layer
+
+- `prematch.py` — team rating (Elo), form, H2H; returns Radiant probability
+- `draft.py` — per-hero hero_wr + player_wr + versus_wr; uses `asyncio.gather` for parallel OpenDota calls
+- `live.py` — game_state sigmoid + item_timing multiplier; blends with prematch/draft using time-decay weights
+- `opendota.py` — single HTTP client; respect TTL cache; add new endpoints here only
+
+## Patterns
+
+```python
+# ✅ Add endpoint in opendota.py, call from service
+data = await fetch_opendota("/teams/{id}")
+
+# ❌ Don't duplicate httpx calls in services
+async with httpx.AsyncClient() as client: ...
+```
+
+- Schemas in `app/schemas/` — keep request/response shapes aligned with routes
+- DB only needed for live item timings (`ItemTimingScenario`) and optional hero stat sync
+- Orchestration lives in `routes.py` `/prediction/full` — don't duplicate blend logic in services
+
+## Config
+
+- Secrets via `.env` → `settings.OPENDOTA_API_KEY` (never commit real keys)

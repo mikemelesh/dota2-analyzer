@@ -1,0 +1,28 @@
+---
+description: Dota 2 Analyzer project context — read AGENTS.md before exploring
+alwaysApply: true
+---
+
+# Project Context
+
+**Before exploring folders**, read `AGENTS.md` at repo root. It contains the architecture graph, file map, API list, and prediction pipeline.
+
+## Conventions
+
+- Run backend from **repo root**: `uvicorn app.main:app --reload` (not `cd app`)
+- All win probabilities are **Radiant-centric (0–1)**; UI shows favored team
+- Minimize scope: this is ~48 files — edit only what's needed
+- Python: async services, Pydantic v2 schemas, FastAPI routes in `app/api/routes.py`
+- Frontend: React 19 + TS, API calls via `frontend/src/lib/api.ts`, Tailwind v4
+- External data: OpenDota only (`app/services/opendota.py`); hero images from Steam CDN
+
+## Skills — auto-use when triggers match
+
+Project skills live in `.cursor/skills/`. **Before exploring code**, check if a skill applies and **read its SKILL.md immediately**:
+
+| Trigger | Skill to read |
+|---------|----------------|
+| Wrong/stuck predictions, tuning weights, API vs UI mismatch | `dota2-prediction-debug` |
+| OpenDota endpoints, cache, rate limits, new API calls | `opendota-api` |
+
+Do not skip skills and re-scan the repo. User can also force-load with `@dota2-prediction-debug`.

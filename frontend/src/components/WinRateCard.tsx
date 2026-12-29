@@ -9,16 +9,15 @@ export default function WinRateCard({
   highlight?: boolean;
   subtitle?: string;
 }) {
-  const isRadiantFavored = value >= 0.5;
-  
-  // Show the favored team's probability
-  // If Radiant favored (value >= 0.5): show value
-  // If Dire favored (value < 0.5): show (1 - value) = Dire's probability
+  const isRadiantFavored = value > 0.5;
+  const isEven = value === 0.5;
+
+  // Show the favored team's probability; if even, show 50% and "Even"
   const favoredPct = isRadiantFavored ? value * 100 : (1 - value) * 100;
   const displayPct = favoredPct.toFixed(1);
-  
-  const barColor = isRadiantFavored ? '#7cb342' : '#e53935';
-  const favoredTeam = isRadiantFavored ? 'Radiant' : 'Dire';
+
+  const barColor = isEven ? '#8b949e' : isRadiantFavored ? '#7cb342' : '#e53935';
+  const favoredTeam = isEven ? 'Even' : isRadiantFavored ? 'Radiant' : 'Dire';
 
   return (
     <div
@@ -32,7 +31,11 @@ export default function WinRateCard({
         <span className="text-xs font-medium text-[#8b949e]">{label}</span>
         {highlight && <span className="text-xs text-[#7cb342]">★</span>}
       </div>
-      <div className={`mt-1 font-mono text-2xl font-bold ${isRadiantFavored ? 'text-[#7cb342]' : 'text-[#e53935]'}`}>
+      <div
+        className={`mt-1 font-mono text-2xl font-bold ${
+          isEven ? 'text-[#8b949e]' : isRadiantFavored ? 'text-[#7cb342]' : 'text-[#e53935]'
+        }`}
+      >
         {displayPct}%
       </div>
       <div className="mt-1 text-[10px] text-[#8b949e]">
@@ -43,7 +46,12 @@ export default function WinRateCard({
       )}
       {/* Progress bar: Radiant fills from left, Dire from right */}
       <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#21262d] relative">
-        {isRadiantFavored ? (
+        {isEven ? (
+          <div
+            className="h-full w-1/2 rounded-full transition-all duration-500"
+            style={{ backgroundColor: barColor }}
+          />
+        ) : isRadiantFavored ? (
           <div
             className="h-full rounded-full transition-all duration-500"
             style={{ width: `${value * 100}%`, backgroundColor: barColor }}

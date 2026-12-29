@@ -1,0 +1,22 @@
+name: Keep Render Service Awake
+
+on:
+  schedule:
+    # Ping every 10 minutes to stay within Render's 15-minute idle spin-down window
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Render /health endpoint
+        env:
+          HEALTH_URL: ${{ vars.RENDER_HEALTH_URL }}
+        run: |
+          if [ -z "$HEALTH_URL" ]; then
+            echo "Set repository variable RENDER_HEALTH_URL (e.g. https://dota2-analyzer.onrender.com/health) to enable keep-alive pings."
+            exit 0
+          fi
+          curl -fsS --max-time 60 "$HEALTH_URL"
+          echo ""

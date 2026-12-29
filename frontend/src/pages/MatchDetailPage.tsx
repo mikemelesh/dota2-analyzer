@@ -7,8 +7,36 @@ import {
   fetchFullPrediction,
 } from '../lib/api';
 import { getHeroIconUrlById, getHeroNameFromId } from '../lib/heroes';
-import DotaMap from '../components/DotaMap';
+import {
+  parseMatchBuildings,
+  parseBuildingState,
+  toLiveObjectivesPayload,
+} from '../lib/towerState';
+import DotaMap, { type MatchObjective } from '../components/DotaMap';
 import WinRateCard from '../components/WinRateCard';
+
+/** Build towers_destroyed + standing barracks counts from match or live building bitmask. */
+function getTowersDestroyedFromMatch(data: Record<string, unknown>): Record<string, number> {
+  const rad = data.tower_status_radiant as number | undefined;
+  const dire = data.tower_status_dire as number | undefined;
+  const radRax = data.barracks_status_radiant as number | undefined;
+  const direRax = data.barracks_status_dire as number | undefined;
+  if (rad != null && dire != null) {
+    return toLiveObjectivesPayload(
+      parseMatchBuildings({
+        towerStatusRadiant: rad,
+        towerStatusDire: dire,
+        barracksStatusRadiant: radRax,
+        barracksStatusDire: direRax,
+      })
+    );
+  }
+  const buildingState = data.building_state as number | undefined;
+  if (buildingState != null) {
+    return toLiveObjectivesPayload(parseBuildingState(buildingState));
+  }
+  return {};
+}
 
 function formatGameTime(sec: number): string {
   const m = Math.floor(Math.max(0, sec) / 60);
@@ -74,6 +102,8 @@ type Predictions = {
     draft_matchup_wr?: number | null;
   };
   live_components?: Record<string, number>;
+  captured_stage?: string | null;
+  baseline_frozen?: boolean;
 };
 
 // Helper to determine if player is on Radiant
@@ -121,6 +151,22 @@ export default function MatchDetailPage() {
   const lastFetchTimeRef = useRef(Date.now());
   const isLiveRef = useRef(false);
   const matchRef = useRef<Record<string, unknown> | null>(null);
+  const baselineMatchIdRef = useRef<string | undefined>(undefined);
+  // Freeze pre-match/draft/combined at first load for live matches (they shouldn't change during the game)
+  const baselinePredictionsRef = useRef<{
+    pre_match: number;
+    draft: number;
+    combined: number;
+    pre_match_components?: Record<string, number | null>;
+    draft_breakdown?: Predictions['draft_breakdown'];
+  } | null>(null);
+
+  useEffect(() => {
+    if (baselineMatchIdRef.current !== matchId) {
+      baselinePredictionsRef.current = null;
+      baselineMatchIdRef.current = matchId;
+    }
+  }, [matchId]);
 
   const loadData = useCallback(async (options?: { skipPredictions?: boolean }) => {
     if (!matchId) return;
@@ -183,11 +229,11 @@ export default function MatchDetailPage() {
 
       const players = (data.players as Player[]) || [];
       const radPicks = players
-        .filter(isRadiant)
-        .map((p) => ({ hero_id: p.hero_id, account_id: p.account_id }));
+        .filter((p) => isRadiant(p) && p.hero_id > 0)
+        .map((p) => ({ hero_id: p.hero_id, account_id: p.account_id ?? 0 }));
       const direPicks = players
-        .filter((p) => !isRadiant(p))
-        .map((p) => ({ hero_id: p.hero_id, account_id: p.account_id }));
+        .filter((p) => !isRadiant(p) && p.hero_id > 0)
+        .map((p) => ({ hero_id: p.hero_id, account_id: p.account_id ?? 0 }));
 
       const radTeamId = (matchData?.radiant_team_id ?? live?.team_id_radiant ?? 0) as number;
       const direTeamId = (matchData?.dire_team_id ?? live?.team_id_dire ?? 0) as number;
@@ -199,28 +245,62 @@ export default function MatchDetailPage() {
       const xpLead = radXpAdv?.length ? radXpAdv[radXpAdv.length - 1] : 0;
 
       // Fetch predictions (skipped on lightweight refresh for finished matches)
+      const currentlyLive = !!live;
+      if (!currentlyLive) {
+        baselinePredictionsRef.current = null; // Clear when viewing finished match
+      }
       if (!options?.skipPredictions && (radPicks.length > 0 || direPicks.length > 0)) {
         try {
+          const towersDestroyed = getTowersDestroyedFromMatch(data);
+          const startTime = (matchData?.start_time ?? live?.start_time ?? live?.activate_time) as number | undefined;
+          const radiantWin = matchData?.radiant_win as boolean | null | undefined;
+          const isFinished =
+            !currentlyLive &&
+            (Boolean(matchData?.duration) || radiantWin === true || radiantWin === false);
+          // Finished: score prematch+draft only (game_time=0). Using end-game gold
+          // would leak the result into "predictions" and inflate accuracy.
           const full = await fetchFullPrediction({
             radiant_team_id: radTeamId || 0,
             dire_team_id: direTeamId || 0,
             radiant_picks: radPicks,
             dire_picks: direPicks,
             match_id: parseInt(matchId, 10),
-            game_time: gameTime,
-            radiant_gold_lead: goldLead,
-            radiant_xp_lead: xpLead,
-            towers_destroyed: {},
+            game_time: currentlyLive ? gameTime : 0,
+            radiant_gold_lead: currentlyLive ? goldLead : 0,
+            radiant_xp_lead: currentlyLive ? xpLead : 0,
+            towers_destroyed: currentlyLive
+              ? Object.keys(towersDestroyed).length > 0
+                ? towersDestroyed
+                : {}
+              : {},
+            include_lineup_history: true,
+            freeze_if_finished: isFinished,
+            before_start_time: startTime,
+            start_time: startTime,
+            radiant_win: radiantWin ?? null,
           });
+          // For live matches: freeze pre-match, draft, combined at first load (as at match start)
+          if (currentlyLive && !baselinePredictionsRef.current) {
+            baselinePredictionsRef.current = {
+              pre_match: full.pre_match_probability,
+              draft: full.draft_probability,
+              combined: full.combined_pre_draft_probability,
+              pre_match_components: full.pre_match_components ?? undefined,
+              draft_breakdown: full.draft_breakdown || undefined,
+            };
+          }
+          const baseline = currentlyLive ? baselinePredictionsRef.current : null;
           setPredictions({
-            pre_match: full.pre_match_probability,
-            draft: full.draft_probability,
-            combined: full.combined_pre_draft_probability,
+            pre_match: baseline?.pre_match ?? full.pre_match_probability,
+            draft: baseline?.draft ?? full.draft_probability,
+            combined: baseline?.combined ?? full.combined_pre_draft_probability,
             live: full.live_state_probability ?? null,
             final: full.final_win_probability,
-            pre_match_components: full.pre_match_components,
-            draft_breakdown: full.draft_breakdown || undefined,
+            pre_match_components: baseline?.pre_match_components ?? full.pre_match_components,
+            draft_breakdown: baseline?.draft_breakdown ?? (full.draft_breakdown || undefined),
             live_components: full.live_components || undefined,
+            captured_stage: full.captured_stage ?? null,
+            baseline_frozen: full.baseline_frozen ?? false,
           });
         } catch (e) {
           console.error('Prediction error:', e);
@@ -304,10 +384,13 @@ export default function MatchDetailPage() {
   const radiantTeamGold = radiantPlayers.reduce((s, p) => s + (getPlayerGold(p) || 0), 0);
   const direTeamGold = direPlayers.reduce((s, p) => s + (getPlayerGold(p) || 0), 0);
 
-  // Tower status
+  // Tower, barracks, and objectives status
   const towerStatusRadiant = data.tower_status_radiant as number | undefined;
   const towerStatusDire = data.tower_status_dire as number | undefined;
+  const barracksStatusRadiant = data.barracks_status_radiant as number | undefined;
+  const barracksStatusDire = data.barracks_status_dire as number | undefined;
   const buildingState = data.building_state as number | undefined;
+  const objectives = data.objectives as MatchObjective[] | undefined;
 
   // Match result
   const radiantWin = data.radiant_win as boolean | null;
@@ -402,13 +485,53 @@ export default function MatchDetailPage() {
       {/* Win Probabilities */}
       {predictions && (
         <div className="space-y-4">
-          <h2 className="text-lg font-semibold text-white">Win Probability Analysis</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-lg font-semibold text-white">Win Probability Analysis</h2>
+            {predictions.captured_stage && (
+              <span
+                className={`rounded px-2 py-0.5 text-xs ${
+                  predictions.captured_stage === 'live' || predictions.captured_stage === 'prematch'
+                    ? 'bg-[#7cb342]/15 text-[#7cb342]'
+                    : 'bg-[#21262d] text-[#8b949e]'
+                }`}
+              >
+                {predictions.captured_stage === 'live'
+                  ? 'Baseline frozen while live (leak-free)'
+                  : predictions.captured_stage === 'prematch'
+                    ? 'Baseline frozen pre-match (leak-free)'
+                    : 'Post-match snapshot (frozen)'}
+              </span>
+            )}
+          </div>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <WinRateCard label="Pre-match" value={predictions.pre_match} subtitle="Team form + H2H" />
             <WinRateCard label="Draft" value={predictions.draft} subtitle="Hero + Player WR" />
-            <WinRateCard label="Combined" value={predictions.combined} subtitle="Pre + Draft" />
-            <WinRateCard label="Live State" value={predictions.live ?? predictions.combined} subtitle="Gold/XP/Towers" />
-            <WinRateCard label="Final" value={predictions.final} highlight subtitle="All factors" />
+            <WinRateCard label="Combined" value={predictions.combined} subtitle="45% pre-match + 55% draft" />
+            <WinRateCard
+              label="Game State"
+              value={
+                predictions.live_components?.game_state != null
+                  ? predictions.live_components.game_state
+                  : (predictions.live ?? predictions.combined)
+              }
+              subtitle={
+                predictions.live_components?.game_state != null
+                  ? 'Gold/XP/Towers only'
+                  : predictions.live != null
+                    ? 'Blended (no game_state)'
+                    : 'Pre+draft (no in-game data)'
+              }
+            />
+            <WinRateCard
+              label="Final"
+              value={predictions.final}
+              highlight
+              subtitle={
+                isLive
+                  ? 'Pre-match + Draft + Game State + Item Timing'
+                  : 'Pre-match + Draft (frozen)'
+              }
+            />
           </div>
 
           {/* Detailed breakdown */}
@@ -417,14 +540,14 @@ export default function MatchDetailPage() {
               <div>
                 <h4 className="mb-3 text-sm font-semibold text-white">Pre-match Factors</h4>
                 <div className="space-y-2 text-sm">
-                  <div className="flex justify-between">
-                    <span className="text-[#8b949e]">Team Rating (Elo)</span>
+                  <div className="flex justify-between" title="Radiant win probability from team Elo rating">
+                    <span className="text-[#8b949e]">Team rating</span>
                     <span className="font-mono text-white">
                       {((predictions.pre_match_components.rating_probability ?? 0.5) * 100).toFixed(1)}%
                     </span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-[#8b949e]">Recent Form</span>
+                  <div className="flex justify-between" title="Radiant win probability from recent results">
+                    <span className="text-[#8b949e]">Recent form</span>
                     <span className="font-mono text-white">
                       {((predictions.pre_match_components.form_probability ?? 0.5) * 100).toFixed(1)}%
                     </span>
@@ -432,7 +555,9 @@ export default function MatchDetailPage() {
                   <div className="flex justify-between">
                     <span className="text-[#8b949e]">Head-to-Head</span>
                     <span className="font-mono text-white">
-                      {((predictions.pre_match_components.h2h_probability ?? 0.5) * 100).toFixed(1)}%
+                      {predictions.pre_match_components.h2h_probability != null
+                        ? `${(predictions.pre_match_components.h2h_probability * 100).toFixed(1)}%`
+                        : '—'}
                     </span>
                   </div>
                 </div>
@@ -444,8 +569,8 @@ export default function MatchDetailPage() {
                 <div className="space-y-2 text-sm">
                   <div className="text-[#8b949e] text-xs">Per hero: Patch WR + Player WR + Versus WR</div>
                   {predictions.draft_breakdown.draft_matchup_wr != null && (
-                    <div className="flex justify-between">
-                      <span className="text-[#8b949e]">Lineup synergy</span>
+                    <div className="flex justify-between" title="Radiant win rate when this exact lineup was played before">
+                      <span className="text-[#8b949e]">Same draft history</span>
                       <span className="font-mono text-white">
                         {(predictions.draft_breakdown.draft_matchup_wr * 100).toFixed(1)}%
                       </span>
@@ -484,6 +609,10 @@ export default function MatchDetailPage() {
           buildingState={buildingState}
           towerStatusRadiant={towerStatusRadiant}
           towerStatusDire={towerStatusDire}
+          barracksStatusRadiant={barracksStatusRadiant}
+          barracksStatusDire={barracksStatusDire}
+          radiantWin={radiantWin}
+          objectives={objectives}
         />
 
         {/* Players */}
@@ -529,7 +658,7 @@ export default function MatchDetailPage() {
       {/* Actions */}
       <div className="flex flex-wrap gap-2">
         <button
-          onClick={loadData}
+          onClick={() => loadData()}
           className="rounded-lg border border-[#21262d] bg-[#161b22] px-4 py-2 text-sm text-[#8b949e] transition hover:border-[#7cb342] hover:text-white"
         >
           ↻ Refresh
